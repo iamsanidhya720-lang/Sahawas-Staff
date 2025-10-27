@@ -1,0 +1,617 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Hospital Nursing Schedule Manager</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+    <style>
+        @keyframes slideIn {
+            from { opacity: 0; transform: translateY(-10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        .animate-slide-in { animation: slideIn 0.3s ease-out; }
+        .shift-card {
+            transition: all 0.2s ease;
+            cursor: grab;
+        }
+        .shift-card:active { cursor: grabbing; }
+        .shift-card:hover { transform: translateY(-2px); box-shadow: 0 4px 12px rgba(0,0,0,0.1); }
+        .glass-effect {
+            background: rgba(255, 255, 255, 0.7);
+            backdrop-filter: blur(10px);
+        }
+    </style>
+</head>
+<body class="bg-gradient-to-br from-slate-50 to-slate-100 min-h-screen">
+    <div id="app" class="p-4 md:p-6 max-w-7xl mx-auto"></div>
+
+    <script>
+        const SHIFT_TYPES = {
+            M: { label: 'Morning', time: '8 AM - 2 PM', color: 'bg-amber-100 border-amber-300 text-amber-900', icon: '☀️' },
+            E: { label: 'Evening', time: '2 PM - 8 PM', color: 'bg-purple-100 border-purple-300 text-purple-900', icon: '🌆' },
+            N: { label: 'Night', time: '8 PM - 8 AM', color: 'bg-indigo-100 border-indigo-300 text-indigo-900', icon: '🌙' },
+            O: { label: 'Off', time: 'Rest Day', color: 'bg-gray-100 border-gray-300 text-gray-600', icon: '🏖️' },
+            'M+E': { label: 'Double', time: '8 AM - 8 PM', color: 'bg-rose-100 border-rose-300 text-rose-900', icon: '⚡' }
+        };
+
+        const INITIAL_STAFF = [
+            { id: 1, name: 'Hema Sis', shifts: ['M', 'E', 'M', 'N', 'E', 'M', 'O'] },
+            { id: 2, name: 'Deepali Sis', shifts: ['N', 'E', 'M', 'N', 'E', 'M', 'O'] },
+            { id: 3, name: 'Jyoti Sis', shifts: ['N', 'E', 'M', 'O', 'N', 'E', 'M'] },
+            { id: 4, name: 'Dhanashree Sis', shifts: ['N', 'E', 'M', 'O', 'N', 'E', 'M'] },
+            { id: 5, name: 'Gayatri Sis', shifts: ['O', 'N', 'E', 'M', 'N', 'E', 'M'] },
+            { id: 6, name: 'Savita Sis', shifts: ['O', 'N', 'E', 'M', 'N', 'E', 'M'] },
+            { id: 7, name: 'Vaibhav Bro', shifts: ['M', 'N', 'E', 'M', 'O', 'N', 'E'] },
+            { id: 8, name: 'Neha Sis', shifts: ['M', 'N', 'E', 'M', 'O', 'N', 'E'] },
+            { id: 9, name: 'Depali Sis', shifts: ['M', 'O', 'N', 'E', 'M', 'N', 'E'] },
+            { id: 10, name: 'Sharmila Sis', shifts: ['M', 'O', 'N', 'E', 'M', 'N', 'E'] },
+            { id: 11, name: 'Shital Sis', shifts: ['E', 'M', 'N', 'E', 'M', 'O', 'N'] },
+            { id: 12, name: 'Pooja Sis', shifts: ['E', 'M', 'N', 'E', 'M', 'O', 'N'] },
+            { id: 13, name: 'Sneha Sis', shifts: ['E', 'M', 'O', 'N', 'E', 'M', 'N'] },
+            { id: 14, name: 'Jay Bro', shifts: ['E', 'M', 'O', 'N', 'E', 'M', 'N'] }
+        ];
+
+        class ScheduleManager {
+            constructor() {
+                this.schedule = this.loadSchedule();
+                this.currentWeek = new Date(2025, 10, 1); // Nov 1, 2025
+                this.draggedItem = null;
+                this.selectedCell = null;
+                this.showStaffModal = false;
+                this.init();
+            }
+
+            loadSchedule() {
+                const saved = localStorage.getItem('nursingSchedule');
+                return saved ? JSON.parse(saved) : JSON.parse(JSON.stringify(INITIAL_STAFF));
+            }
+
+            saveSchedule() {
+                localStorage.setItem('nursingSchedule', JSON.stringify(this.schedule));
+                this.showNotification('Schedule saved successfully!', 'success');
+            }
+
+            init() {
+                this.render();
+                setInterval(() => this.updateClock(), 1000);
+            }
+
+            updateClock() {
+                const clockEl = document.getElementById('live-clock');
+                if (clockEl) {
+                    const now = new Date();
+                    clockEl.textContent = now.toLocaleTimeString('en-US', { 
+                        hour: '2-digit', 
+                        minute: '2-digit',
+                        second: '2-digit'
+                    });
+                }
+            }
+
+            getWeekDates() {
+                const dates = [];
+                const weekDays = ['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
+                for (let i = 0; i < 7; i++) {
+                    const date = new Date(this.currentWeek);
+                    date.setDate(date.getDate() + i);
+                    dates.push({ date, dayName: weekDays[i] });
+                }
+                return dates;
+            }
+
+            getShiftStats(dayIndex) {
+                const stats = { M: 0, E: 0, N: 0, O: 0, 'M+E': 0 };
+                this.schedule.forEach(staff => {
+                    const shift = staff.shifts[dayIndex];
+                    stats[shift] = (stats[shift] || 0) + 1;
+                });
+                return stats;
+            }
+
+            changeWeek(direction) {
+                const newDate = new Date(this.currentWeek);
+                newDate.setDate(newDate.getDate() + (direction * 7));
+                this.currentWeek = newDate;
+                this.render();
+            }
+
+            handleDragStart(staffId, dayIndex, e) {
+                this.draggedItem = { staffId, dayIndex };
+                e.target.style.opacity = '0.5';
+            }
+
+            handleDragEnd(e) {
+                e.target.style.opacity = '1';
+            }
+
+            handleDragOver(e) {
+                e.preventDefault();
+            }
+
+            handleDrop(targetStaffId, targetDayIndex, e) {
+                e.preventDefault();
+                if (!this.draggedItem) return;
+
+                const sourceStaff = this.schedule.find(s => s.id === this.draggedItem.staffId);
+                const targetStaff = this.schedule.find(s => s.id === targetStaffId);
+
+                const tempShift = sourceStaff.shifts[this.draggedItem.dayIndex];
+                sourceStaff.shifts[this.draggedItem.dayIndex] = targetStaff.shifts[targetDayIndex];
+                targetStaff.shifts[targetDayIndex] = tempShift;
+
+                this.draggedItem = null;
+                this.render();
+                this.showNotification('Shifts swapped successfully!', 'info');
+            }
+
+            selectCell(staffId, dayIndex) {
+                this.selectedCell = { staffId, dayIndex };
+                this.render();
+            }
+
+            changeShift(staffId, dayIndex, newShift) {
+                const staff = this.schedule.find(s => s.id === staffId);
+                staff.shifts[dayIndex] = newShift;
+                this.selectedCell = null;
+                this.render();
+            }
+
+            addStaff(name) {
+                const newId = Math.max(...this.schedule.map(s => s.id)) + 1;
+                this.schedule.push({
+                    id: newId,
+                    name: name,
+                    shifts: ['O', 'O', 'O', 'O', 'O', 'O', 'O']
+                });
+                this.showStaffModal = false;
+                this.render();
+                this.showNotification(`${name} added successfully!`, 'success');
+            }
+
+            removeStaff(staffId) {
+                if (confirm('Are you sure you want to remove this staff member?')) {
+                    this.schedule = this.schedule.filter(s => s.id !== staffId);
+                    this.render();
+                    this.showNotification('Staff member removed', 'info');
+                }
+            }
+
+            exportToCSV() {
+                const dates = this.getWeekDates();
+                let csv = 'Staff Name,' + dates.map((d, i) => 
+                    `${d.date.getDate()}-${d.date.toLocaleString('default', { month: 'short' })} (${d.dayName})`
+                ).join(',') + '\n';
+
+                this.schedule.forEach(staff => {
+                    csv += `${staff.name},${staff.shifts.join(',')}\n`;
+                });
+
+                const blob = new Blob([csv], { type: 'text/csv' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `nursing-schedule-${this.currentWeek.toISOString().split('T')[0]}.csv`;
+                a.click();
+                this.showNotification('Schedule exported!', 'success');
+            }
+
+            printSchedule() {
+                window.print();
+            }
+
+            exportToPDF() {
+                const dates = this.getWeekDates();
+                
+                // Create a clean version of the schedule for PDF
+                const pdfContent = document.createElement('div');
+                pdfContent.style.padding = '40px';
+                pdfContent.style.backgroundColor = 'white';
+                
+                pdfContent.innerHTML = `
+                    <div style="text-align: center; margin-bottom: 30px;">
+                        <h1 style="font-size: 24px; font-weight: bold; color: #1e293b; margin-bottom: 10px;">
+                            Hospital Nursing Schedule
+                        </h1>
+                        <p style="color: #64748b; font-size: 14px;">
+                            Week of ${dates[0].date.getDate()} - ${dates[6].date.getDate()} 
+                            ${dates[0].date.toLocaleString('default', { month: 'long', year: 'numeric' })}
+                        </p>
+                    </div>
+
+                    <table style="width: 100%; border-collapse: collapse; margin-bottom: 30px;">
+                        <thead>
+                            <tr style="background-color: #f1f5f9;">
+                                <th style="border: 1px solid #e2e8f0; padding: 12px; text-align: left; font-weight: 600; color: #475569;">
+                                    Staff Member
+                                </th>
+                                ${dates.map(d => `
+                                    <th style="border: 1px solid #e2e8f0; padding: 12px; text-align: center; font-weight: 600; color: #475569;">
+                                        <div>${d.dayName}</div>
+                                        <div style="font-size: 11px; color: #94a3b8;">${d.date.getDate()} ${d.date.toLocaleString('default', { month: 'short' })}</div>
+                                    </th>
+                                `).join('')}
+                            </tr>
+                        </thead>
+                        <tbody>
+                            ${this.schedule.map(staff => `
+                                <tr>
+                                    <td style="border: 1px solid #e2e8f0; padding: 12px; font-weight: 500; color: #334155;">
+                                        ${staff.name}
+                                    </td>
+                                    ${staff.shifts.map(shift => {
+                                        const shiftInfo = SHIFT_TYPES[shift];
+                                        const bgColor = {
+                                            'M': '#fef3c7',
+                                            'E': '#f3e8ff',
+                                            'N': '#e0e7ff',
+                                            'O': '#f1f5f9',
+                                            'M+E': '#ffe4e6'
+                                        }[shift];
+                                        
+                                        return `
+                                            <td style="border: 1px solid #e2e8f0; padding: 12px; text-align: center; background-color: ${bgColor};">
+                                                <div style="font-size: 16px; margin-bottom: 4px;">${shiftInfo.icon}</div>
+                                                <div style="font-weight: 600; font-size: 14px;">${shift}</div>
+                                                <div style="font-size: 10px; color: #64748b;">${shiftInfo.label}</div>
+                                            </td>
+                                        `;
+                                    }).join('')}
+                                </tr>
+                            `).join('')}
+                        </tbody>
+                    </table>
+
+                    <div style="background-color: #f8fafc; padding: 20px; border-radius: 8px; margin-bottom: 20px;">
+                        <h3 style="font-size: 14px; font-weight: 600; color: #475569; margin-bottom: 15px;">Shift Types Legend</h3>
+                        <div style="display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px;">
+                            ${Object.entries(SHIFT_TYPES).map(([key, shift]) => {
+                                const bgColor = {
+                                    'M': '#fef3c7',
+                                    'E': '#f3e8ff',
+                                    'N': '#e0e7ff',
+                                    'O': '#f1f5f9',
+                                    'M+E': '#ffe4e6'
+                                }[key];
+                                
+                                return `
+                                    <div style="background-color: ${bgColor}; padding: 10px; border-radius: 6px; text-align: center;">
+                                        <div style="font-size: 18px; margin-bottom: 4px;">${shift.icon}</div>
+                                        <div style="font-weight: 600; font-size: 12px;">${shift.label}</div>
+                                        <div style="font-size: 10px; color: #64748b;">${shift.time}</div>
+                                    </div>
+                                `;
+                            }).join('')}
+                        </div>
+                    </div>
+
+                    <div style="background-color: #f8fafc; padding: 15px; border-radius: 8px;">
+                        <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 15px; text-align: center;">
+                            <div>
+                                <div style="font-size: 20px; font-weight: 700; color: #1e293b;">${this.schedule.length}</div>
+                                <div style="font-size: 11px; color: #64748b;">Total Staff</div>
+                            </div>
+                            <div>
+                                <div style="font-size: 20px; font-weight: 700; color: #d97706;">
+                                    ${this.schedule.reduce((acc, s) => acc + s.shifts.filter(sh => sh === 'M' || sh === 'M+E').length, 0)}
+                                </div>
+                                <div style="font-size: 11px; color: #64748b;">Morning Shifts</div>
+                            </div>
+                            <div>
+                                <div style="font-size: 20px; font-weight: 700; color: #9333ea;">
+                                    ${this.schedule.reduce((acc, s) => acc + s.shifts.filter(sh => sh === 'E' || sh === 'M+E').length, 0)}
+                                </div>
+                                <div style="font-size: 11px; color: #64748b;">Evening Shifts</div>
+                            </div>
+                            <div>
+                                <div style="font-size: 20px; font-weight: 700; color: #4f46e5;">
+                                    ${this.schedule.reduce((acc, s) => acc + s.shifts.filter(sh => sh === 'N').length, 0)}
+                                </div>
+                                <div style="font-size: 11px; color: #64748b;">Night Shifts</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div style="margin-top: 30px; text-align: center; color: #94a3b8; font-size: 11px;">
+                        Generated on ${new Date().toLocaleString('en-US', { 
+                            year: 'numeric', 
+                            month: 'long', 
+                            day: 'numeric',
+                            hour: '2-digit',
+                            minute: '2-digit'
+                        })}
+                    </div>
+                `;
+
+                // PDF options
+                const opt = {
+                    margin: [10, 10],
+                    filename: `nursing-schedule-${dates[0].date.toISOString().split('T')[0]}.pdf`,
+                    image: { type: 'jpeg', quality: 0.98 },
+                    html2canvas: { scale: 2, useCORS: true },
+                    jsPDF: { unit: 'mm', format: 'a4', orientation: 'landscape' }
+                };
+
+                // Generate and download PDF
+                html2pdf().set(opt).from(pdfContent).save().then(() => {
+                    this.showNotification('PDF exported successfully!', 'success');
+                }).catch(err => {
+                    console.error('PDF generation error:', err);
+                    this.showNotification('Error generating PDF', 'error');
+                });
+            }
+
+            showNotification(message, type = 'info') {
+                const colors = {
+                    success: 'bg-green-500',
+                    error: 'bg-red-500',
+                    info: 'bg-blue-500'
+                };
+
+                const notification = document.createElement('div');
+                notification.className = `fixed top-4 right-4 ${colors[type]} text-white px-6 py-3 rounded-lg shadow-lg animate-slide-in z-50`;
+                notification.textContent = message;
+                document.body.appendChild(notification);
+
+                setTimeout(() => {
+                    notification.remove();
+                }, 3000);
+            }
+
+            render() {
+                const dates = this.getWeekDates();
+                const app = document.getElementById('app');
+
+                app.innerHTML = `
+                    <!-- Header -->
+                    <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 mb-6 animate-slide-in">
+                        <div class="flex flex-col md:flex-row items-center justify-between gap-4">
+                            <div class="flex items-center gap-4">
+                                <div class="bg-gradient-to-br from-blue-500 to-blue-600 p-3 rounded-xl shadow-lg">
+                                    <svg class="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/>
+                                    </svg>
+                                </div>
+                                <div>
+                                    <h1 class="text-2xl font-bold text-slate-900">Nursing Schedule Manager</h1>
+                                    <p class="text-slate-600 text-sm">Manage your team's shifts with ease • <span id="live-clock" class="font-mono"></span></p>
+                                </div>
+                            </div>
+                            <div class="flex gap-2 flex-wrap">
+                                <button onclick="scheduleManager.showStaffModal = true; scheduleManager.render()" class="flex items-center gap-2 px-4 py-2 bg-white border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-50 transition-all">
+                                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/>
+                                    </svg>
+                                    Add Staff
+                                </button>
+                                <button onclick="scheduleManager.printSchedule()" class="flex items-center gap-2 px-4 py-2 bg-white border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-50 transition-all">
+                                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z"/>
+                                    </svg>
+                                    Print
+                                </button>
+                                <button onclick="scheduleManager.exportToPDF()" class="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-red-500 to-red-600 text-white rounded-lg hover:from-red-600 hover:to-red-700 transition-all shadow-sm">
+                                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"/>
+                                    </svg>
+                                    PDF
+                                </button>
+                                <button onclick="scheduleManager.exportToCSV()" class="flex items-center gap-2 px-4 py-2 bg-white border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-50 transition-all">
+                                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
+                                    </svg>
+                                    CSV
+                                </button>
+                                <button onclick="scheduleManager.saveSchedule()" class="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-blue-500 to-blue-600 text-white rounded-lg hover:from-blue-600 hover:to-blue-700 transition-all shadow-sm">
+                                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7H5a2 2 0 00-2 2v9a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-3m-1 4l-3 3m0 0l-3-3m3 3V4"/>
+                                    </svg>
+                                    Save
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Week Navigator -->
+                    <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 mb-6">
+                        <div class="flex items-center justify-between">
+                            <button onclick="scheduleManager.changeWeek(-1)" class="p-2 hover:bg-slate-100 rounded-lg transition-colors">
+                                <svg class="w-5 h-5 text-slate-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/>
+                                </svg>
+                            </button>
+                            <div class="text-center">
+                                <h2 class="text-lg font-semibold text-slate-900">
+                                    ${dates[0].date.toLocaleString('default', { month: 'long', year: 'numeric' })}
+                                </h2>
+                                <p class="text-sm text-slate-600">
+                                    Week of ${dates[0].date.getDate()} - ${dates[6].date.getDate()}
+                                </p>
+                            </div>
+                            <button onclick="scheduleManager.changeWeek(1)" class="p-2 hover:bg-slate-100 rounded-lg transition-colors">
+                                <svg class="w-5 h-5 text-slate-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/>
+                                </svg>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Shift Legend -->
+                    <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 mb-6">
+                        <h3 class="text-sm font-semibold text-slate-700 mb-3">Shift Types</h3>
+                        <div class="grid grid-cols-2 md:grid-cols-5 gap-3">                    ${Object.entries(SHIFT_TYPES).map(([key, shift]) => `
+                                <div class="flex items-center gap-2 p-3 ${shift.color} border rounded-lg">
+                                    <span class="text-2xl">${shift.icon}</span>
+                                    <div>
+                                        <div class="font-semibold text-sm">${shift.label}</div>
+                                        <div class="text-xs opacity-75">${shift.time}</div>
+                                    </div>
+                                </div>
+                            `).join('')}
+                        </div>
+                    </div>
+
+                    <!-- Schedule Grid -->
+                    <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
+                        <div class="overflow-x-auto">
+                            <table class="w-full">
+                                <thead>
+                                    <tr>
+                                        <th class="text-left p-3 font-semibold text-slate-700 bg-slate-50 rounded-tl-lg sticky left-0 z-10">
+                                            Staff Member
+                                        </th>
+                                        ${dates.map((d, idx) => `
+                                            <th class="p-3 font-semibold text-slate-700 bg-slate-50 ${idx === 6 ? 'rounded-tr-lg' : ''}">
+                                                <div class="text-center">
+                                                    <div class="text-sm">${d.dayName}</div>
+                                                    <div class="text-xs text-slate-500">${d.date.getDate()} ${d.date.toLocaleString('default', { month: 'short' })}</div>
+                                                    <div class="mt-1 text-xs text-slate-400">
+                                                        ${Object.entries(this.getShiftStats(idx))
+                                                            .filter(([k, v]) => v > 0 && k !== 'O')
+                                                            .map(([k, v]) => `${k}:${v}`)
+                                                            .join(' ')}
+                                                    </div>
+                                                </div>
+                                            </th>
+                                        `).join('')}
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    ${this.schedule.map(staff => `
+                                        <tr class="border-t border-slate-100 hover:bg-slate-50 transition-colors">
+                                            <td class="p-3 font-medium text-slate-800 sticky left-0 bg-white z-10">
+                                                <div class="flex items-center justify-between">
+                                                    <span>${staff.name}</span>
+                                                    <button onclick="scheduleManager.removeStaff(${staff.id})" class="text-red-500 hover:text-red-700 text-xs ml-2">
+                                                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>
+                                                        </svg>
+                                                    </button>
+                                                </div>
+                                            </td>
+                                            ${staff.shifts.map((shift, dayIdx) => {
+                                                const shiftInfo = SHIFT_TYPES[shift];
+                                                const isSelected = this.selectedCell && 
+                                                                 this.selectedCell.staffId === staff.id && 
+                                                                 this.selectedCell.dayIndex === dayIdx;
+                                                return `
+                                                    <td class="p-2 relative">
+                                                        <div 
+                                                            class="shift-card ${shiftInfo.color} border-2 rounded-lg p-3 text-center ${isSelected ? 'ring-4 ring-blue-300' : ''}"
+                                                            draggable="true"
+                                                            ondragstart="scheduleManager.handleDragStart(${staff.id}, ${dayIdx}, event)"
+                                                            ondragend="scheduleManager.handleDragEnd(event)"
+                                                            ondragover="scheduleManager.handleDragOver(event)"
+                                                            ondrop="scheduleManager.handleDrop(${staff.id}, ${dayIdx}, event)"
+                                                            onclick="scheduleManager.selectCell(${staff.id}, ${dayIdx})"
+                                                        >
+                                                            <div class="text-2xl mb-1">${shiftInfo.icon}</div>
+                                                            <div class="font-bold text-sm">${shift}</div>
+                                                            <div class="text-xs opacity-75">${shiftInfo.label}</div>
+                                                        </div>
+                                                        ${isSelected ? `
+                                                            <div class="absolute left-0 right-0 top-full mt-1 bg-white rounded-lg shadow-2xl border-2 border-blue-400 p-2 flex flex-col gap-1 animate-slide-in z-50 min-w-max">
+                                                                ${Object.keys(SHIFT_TYPES).map(s => `
+                                                                    <button 
+                                                                        onclick="event.stopPropagation(); scheduleManager.changeShift(${staff.id}, ${dayIdx}, '${s}')"
+                                                                        class="text-xs py-2 px-3 ${SHIFT_TYPES[s].color} border-2 ${SHIFT_TYPES[s].color.replace('bg-', 'border-')} rounded hover:scale-105 transition-transform font-semibold whitespace-nowrap text-left"
+                                                                    >
+                                                                        ${SHIFT_TYPES[s].icon} ${s} - ${SHIFT_TYPES[s].label}
+                                                                    </button>
+                                                                `).join('')}
+                                                                <button 
+                                                                    onclick="event.stopPropagation(); scheduleManager.selectedCell = null; scheduleManager.render()"
+                                                                    class="text-xs py-2 px-3 bg-gray-200 border-2 border-gray-300 rounded hover:bg-gray-300 transition-colors font-semibold"
+                                                                >
+                                                                    ✕ Close
+                                                                </button>
+                                                            </div>
+                                                        ` : ''}
+                                                    </td>
+                                                `;
+                                            }).join('')}
+                                        </tr>
+                                    `).join('')}
+                                </tbody>
+                            </table>
+                        </div>
+
+                        <!-- Stats Summary -->
+                        <div class="mt-6 p-4 bg-gradient-to-r from-slate-50 to-slate-100 rounded-lg">
+                            <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+                                <div class="text-center">
+                                    <div class="text-2xl font-bold text-slate-900">${this.schedule.length}</div>
+                                    <div class="text-sm text-slate-600">Total Staff</div>
+                                </div>
+                                <div class="text-center">
+                                    <div class="text-2xl font-bold text-amber-600">
+                                        ${this.schedule.reduce((acc, s) => acc + s.shifts.filter(sh => sh === 'M' || sh === 'M+E').length, 0)}
+                                    </div>
+                                    <div class="text-sm text-slate-600">Morning Shifts</div>
+                                </div>
+                                <div class="text-center">
+                                    <div class="text-2xl font-bold text-purple-600">
+                                        ${this.schedule.reduce((acc, s) => acc + s.shifts.filter(sh => sh === 'E' || sh === 'M+E').length, 0)}
+                                    </div>
+                                    <div class="text-sm text-slate-600">Evening Shifts</div>
+                                </div>
+                                <div class="text-center">
+                                    <div class="text-2xl font-bold text-indigo-600">
+                                        ${this.schedule.reduce((acc, s) => acc + s.shifts.filter(sh => sh === 'N').length, 0)}
+                                    </div>
+                                    <div class="text-sm text-slate-600">Night Shifts</div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Add Staff Modal -->
+                    ${this.showStaffModal ? `
+                        <div class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4 animate-slide-in" onclick="if(event.target === this) { scheduleManager.showStaffModal = false; scheduleManager.render(); }">
+                            <div class="bg-white rounded-2xl shadow-xl p-6 max-w-md w-full">
+                                <h2 class="text-xl font-bold text-slate-900 mb-4">Add New Staff Member</h2>
+                                <input 
+                                    type="text" 
+                                    id="newStaffName"
+                                    placeholder="Enter staff name"
+                                    class="w-full px-4 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none mb-4"
+                                    onkeypress="if(event.key === 'Enter') { scheduleManager.addStaff(this.value); }"
+                                />
+                                <div class="flex gap-3">
+                                    <button 
+                                        onclick="scheduleManager.showStaffModal = false; scheduleManager.render()"
+                                        class="flex-1 px-4 py-2 border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-50 transition-colors"
+                                    >
+                                        Cancel
+                                    </button>
+                                    <button 
+                                        onclick="scheduleManager.addStaff(document.getElementById('newStaffName').value)"
+                                        class="flex-1 px-4 py-2 bg-gradient-to-r from-blue-500 to-blue-600 text-white rounded-lg hover:from-blue-600 hover:to-blue-700 transition-colors"
+                                    >
+                                        Add Staff
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    ` : ''}
+                `;
+            }
+        }
+
+        // Initialize the app
+        const scheduleManager = new ScheduleManager();
+
+        // Print styles
+        const style = document.createElement('style');
+        style.textContent = `
+            @media print {
+                body { background: white; }
+                button { display: none !important; }
+                .shadow-sm, .shadow-lg { box-shadow: none !important; }
+            }
+        `;
+        document.head.appendChild(style);
+    </script>
+</body>
+</html>
